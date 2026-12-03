@@ -1,0 +1,12 @@
+# Entry into the account workspace for the binder: kcp's bootstrap role, verb access on /,
+# checked before RBAC reads the apibindings rule. The subject is set in Go, since the binder's
+# name depends on his credential (the WAC maps the email claim, a certificate carries CN).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: workspace-access-bob
+subjects: []
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kcp:workspace:access

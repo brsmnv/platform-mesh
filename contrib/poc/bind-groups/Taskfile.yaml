@@ -1,0 +1,133 @@
+# Copyright The Platform Mesh Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: '3'
+
+vars:
+  # Stock kcp, the build every row is compared against: upstream at the commit the change
+  # under test is based on.
+  KCP_STOCK_REPO: https://github.com/kcp-dev/kcp.git
+  KCP_STOCK_REF: 30160d9e995a0fe4b57fd318e50807f3c3db0004
+  KCP_STOCK_LABEL: main-30160d9
+  KCP_STOCK_DIR: '{{.TASKFILE_DIR}}/.fork/upstream'
+  # The kcp change under test: a name for it and the repository and branch that hold it.
+  # Empty here. A branch that explores one way to allow the bind sets all three.
+  KCP_FORK_NAME: ''
+  KCP_FORK_REPO: ''
+  KCP_FORK_REF: ''
+  KCP_FORK_DIR: '{{.TASKFILE_DIR}}/.fork/{{.KCP_FORK_NAME}}'
+  # -p 1: sharded-test-server binds fixed ports, so test packages must not overlap.
+  # -timeout: all rows together take longer than the 10 minutes go test allows a package by default.
+  GO_TEST_LIVE: go test -count=1 -p 1 -timeout 45m -tags poc ./...
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  lint:
+    desc: Run go vet (both build tags)
+    cmds:
+      - go vet ./...
+      - go vet -tags poc ./...
+
+  test:
+    desc: Run the unit tests (no kcp needed)
+    cmds:
+      - go test ./...
+
+  kcp-build:
+    internal: true
+    requires:
+      vars: [DIR, REPO, REF]
+    env:
+      # The go.work in this directory would otherwise claim the clone and refuse to build it.
+      GOWORK: "off"
+    cmds:
+      # Fetched on every build, so the binaries follow the branch.
+      - git init -q '{{.DIR}}'
+      - git -C '{{.DIR}}' fetch -q --depth 1 '{{.REPO}}' '{{.REF}}'
+      - git -C '{{.DIR}}' checkout -q --detach FETCH_HEAD
+      - make -C '{{.DIR}}' build WHAT="./cmd/kcp ./cmd/kcp-front-proxy ./cmd/cache-server ./cmd/sharded-test-server"
+
+  kcp-test:
+    internal: true
+    requires:
+      vars: [DIR, REPO, REF, LABEL, FORK]
+    preconditions:
+      - sh: test -x '{{.DIR}}/bin/sharded-test-server'
+        msg: 'no kcp binaries in {{.DIR}}/bin, run the build task first'
+    env:
+      # The harness takes the binaries from here and exports KCP_ASSET_* itself.
+      TEST_KCP_ASSETS: '{{.DIR}}/bin'
+      NO_GORUN: "true"
+      # The name of the results page: results/bind-groups-<label>.md.
+      KCP_VERSION_LABEL: '{{.LABEL}}'
+      # Whether the build carries the change under test, so the rows state the outcome of that build.
+      KCP_FORK: '{{.FORK}}'
+    cmds:
+      # Every section of the results page repeats where the build came from.
+      - KCP_SOURCE="{{.REPO}} at {{.REF}}, commit $(git -C '{{.DIR}}' rev-parse --short=9 HEAD)" {{.GO_TEST_LIVE}} {{.ADDITIONAL_COMMAND_ARGS}}
+
+  build-stock:
+    desc: Fetch stock kcp into .fork/upstream and build its binaries
+    cmds:
+      - task: kcp-build
+        vars: {DIR: '{{.KCP_STOCK_DIR}}', REPO: '{{.KCP_STOCK_REPO}}', REF: '{{.KCP_STOCK_REF}}'}
+
+  test-e2e-stock:
+    desc: Run the live rows against stock kcp (build tag poc)
+    cmds:
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_STOCK_DIR}}'
+          REPO: '{{.KCP_STOCK_REPO}}'
+          REF: '{{.KCP_STOCK_REF}}'
+          LABEL: '{{.KCP_STOCK_LABEL}}'
+          FORK: "false"
+          ADDITIONAL_COMMAND_ARGS: '{{.ADDITIONAL_COMMAND_ARGS}}'
+
+  build-fork:
+    desc: Fetch kcp with the change under test into .fork/<name> and build its binaries
+    preconditions: &fork-is-set
+      - sh: test -n '{{.KCP_FORK_NAME}}' && test -n '{{.KCP_FORK_REPO}}' && test -n '{{.KCP_FORK_REF}}'
+        msg: 'this branch names no kcp change: set KCP_FORK_NAME, KCP_FORK_REPO and KCP_FORK_REF'
+    cmds:
+      - task: kcp-build
+        vars: {DIR: '{{.KCP_FORK_DIR}}', REPO: '{{.KCP_FORK_REPO}}', REF: '{{.KCP_FORK_REF}}'}
+
+  test-e2e-fork:
+    desc: Run the live rows against kcp with the change under test (build tag poc)
+    preconditions: *fork-is-set
+    cmds:
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_FORK_DIR}}'
+          REPO: '{{.KCP_FORK_REPO}}'
+          REF: '{{.KCP_FORK_REF}}'
+          LABEL: '{{.KCP_STOCK_LABEL}}-{{.KCP_FORK_NAME}}'
+          FORK: "true"
+          ADDITIONAL_COMMAND_ARGS: '{{.ADDITIONAL_COMMAND_ARGS}}'
+
+  stop:
+    desc: Stop the kcp processes a killed test run left behind
+    cmds:
+      # Every process of a test run names its work directory under .test on its command line.
+      # [.] keeps the pattern from matching the command that carries it.
+      - pkill -TERM -f -- '{{.TASKFILE_DIR}}/[.]test/harness-' || true
+
+  clean:
+    desc: Remove the kcp work directories of the test runs
+    cmds:
+      - rm -rf -- .kcp* .test
