@@ -1,0 +1,159 @@
+# Everything in root:poc-marketplace, the workspace of the marketplace service.
+
+# The kind an org admin writes: who may see and bind which APIExports.
+apiVersion: apis.kcp.io/v1alpha1
+kind: APIResourceSchema
+metadata:
+  name: v261203.marketplacepolicies.marketplace.platform-mesh.io
+spec:
+  group: marketplace.platform-mesh.io
+  names:
+    kind: MarketplacePolicy
+    listKind: MarketplacePolicyList
+    plural: marketplacepolicies
+    singular: marketplacepolicy
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    schema:
+      type: object
+      properties:
+        spec:
+          type: object
+          required:
+          - subjects
+          - exports
+          properties:
+            subjects:
+              type: array
+              items:
+                type: object
+                properties:
+                  cluster:
+                    type: string
+                  path:
+                    type: string
+            exports:
+              type: array
+              items:
+                type: object
+                required:
+                - export
+                properties:
+                  export:
+                    type: object
+                    required:
+                    - path
+                    - name
+                    properties:
+                      path:
+                        type: string
+                      name:
+                        type: string
+                  see:
+                    type: string
+                    enum:
+                    - allow
+                  bind:
+                    type: string
+                    enum:
+                    - allow
+---
+# Orgs bind this export and so get the kind MarketplacePolicy.
+apiVersion: apis.kcp.io/v1alpha2
+kind: APIExport
+metadata:
+  name: marketplace.platform-mesh.io
+spec:
+  resources:
+  - group: marketplace.platform-mesh.io
+    name: marketplacepolicies
+    schema: v261203.marketplacepolicies.marketplace.platform-mesh.io
+    storage:
+      crd: {}
+---
+# Providers bind this export and accept its claims. That is what lets the marketplace write
+# ClusterRoles and ClusterRoleBindings into their workspace, and nothing else.
+apiVersion: apis.kcp.io/v1alpha2
+kind: APIExport
+metadata:
+  name: marketplace-providers.platform-mesh.io
+spec:
+  permissionClaims:
+  - group: rbac.authorization.k8s.io
+    resource: clusterroles
+    verbs:
+    - create
+    - get
+    - list
+    - watch
+    - update
+    - delete
+  - group: rbac.authorization.k8s.io
+    resource: clusterrolebindings
+    verbs:
+    - create
+    - get
+    - list
+    - watch
+    - update
+    - delete
+---
+# The marketplace service's own identity, the user "marketplace". It holds no admin
+# credential and no grant in any org or provider workspace: these three objects are all.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: marketplace-workspace-access
+subjects:
+- kind: User
+  apiGroup: rbac.authorization.k8s.io
+  name: marketplace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kcp:workspace:access
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: marketplace-export-content
+rules:
+- apiGroups:
+  - apis.kcp.io
+  resources:
+  - apiexports/content
+  resourceNames:
+  - marketplace.platform-mesh.io
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apis.kcp.io
+  resources:
+  - apiexports/content
+  resourceNames:
+  - marketplace-providers.platform-mesh.io
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: marketplace-export-content
+subjects:
+- kind: User
+  apiGroup: rbac.authorization.k8s.io
+  name: marketplace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: marketplace-export-content

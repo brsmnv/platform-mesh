@@ -1,0 +1,10 @@
+# In the org workspace. In Platform Mesh the WorkspaceType org would bind this by default.
+apiVersion: apis.kcp.io/v1alpha2
+kind: APIBinding
+metadata:
+  name: marketplace.platform-mesh.io
+spec:
+  reference:
+    export:
+      path: root:poc-marketplace
+      name: marketplace.platform-mesh.io
