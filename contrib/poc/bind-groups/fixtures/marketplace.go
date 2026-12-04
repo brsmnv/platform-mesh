@@ -98,7 +98,7 @@ func ApplyMarketplace(ctx context.Context, cfg *rest.Config, orgPath, providerPa
 		return Marketplace{}, err
 	}
 	for _, level := range levels {
-		if _, err := a.ensureWorkspace(ctx, level); err != nil {
+		if _, err := a.ensureWorkspace(ctx, level, nil); err != nil {
 			return Marketplace{}, err
 		}
 	}

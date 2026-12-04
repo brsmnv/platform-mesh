@@ -1,0 +1,2 @@
+kcp with the change: https://github.com/brsmnv/kcp.git at poc/cluster-subtree-groups, commit e9250340e
+ok  	go.platform-mesh.io/contrib/poc/bind-groups/steps	388.343s
