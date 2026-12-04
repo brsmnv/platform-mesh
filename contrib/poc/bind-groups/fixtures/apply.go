@@ -51,6 +51,11 @@ type Spec struct {
 	ProviderPath string
 	// TreePath is the deepest workspace of the tree under OrgsPath.
 	TreePath string
+	// Shards places workspaces by path onto a shard by name; DefaultShard places every
+	// other workspace Apply creates. Both empty leaves the choice to kcp, which is fine
+	// with one shard and random with several.
+	Shards       map[string]string
+	DefaultShard string
 }
 
 // WithDefaults fills empty fields.
@@ -68,6 +73,8 @@ func (s Spec) WithDefaults() Spec {
 type Applied struct {
 	// Clusters maps every created or found workspace path to its cluster ID (spec.cluster).
 	Clusters map[string]string
+	// Shards maps the same paths to the shard kcp scheduled them onto.
+	Shards map[string]string
 }
 
 // Apply creates whatever of spec is missing, in order: the provider workspace, the org and
@@ -80,7 +87,7 @@ func Apply(ctx context.Context, cfg *rest.Config, spec Spec) (Applied, error) {
 		return Applied{}, fmt.Errorf("building the kcp client: %w", err)
 	}
 	a := applier{client: client}
-	applied := Applied{Clusters: map[string]string{}}
+	applied := Applied{Clusters: map[string]string{}, Shards: map[string]string{}}
 
 	providerLevels, err := UniversalLevels(spec.ProviderPath)
 	if err != nil {
@@ -91,7 +98,7 @@ func Apply(ctx context.Context, cfg *rest.Config, spec Spec) (Applied, error) {
 		return Applied{}, fmt.Errorf("tree path: %w", err)
 	}
 	for _, level := range providerLevels {
-		if err := a.place(ctx, level, applied); err != nil {
+		if err := a.place(ctx, spec, level, applied); err != nil {
 			return Applied{}, err
 		}
 	}
@@ -101,7 +108,7 @@ func Apply(ctx context.Context, cfg *rest.Config, spec Spec) (Applied, error) {
 		}
 	}
 	for _, level := range treeLevels {
-		if err := a.place(ctx, level, applied); err != nil {
+		if err := a.place(ctx, spec, level, applied); err != nil {
 			return Applied{}, err
 		}
 	}
@@ -112,23 +119,24 @@ type applier struct {
 	client kcpclientset.ClusterInterface
 }
 
-func (a applier) place(ctx context.Context, level Level, applied Applied) error {
-	ws, err := a.ensureWorkspace(ctx, level)
+func (a applier) place(ctx context.Context, spec Spec, level Level, applied Applied) error {
+	ws, err := a.ensureWorkspace(ctx, level, spec.locationFor(level.Path()))
 	if err != nil {
 		return err
 	}
 	applied.Clusters[level.Path()] = ws.Spec.Cluster
+	applied.Shards[level.Path()] = ws.Annotations[corev1alpha1.LogicalClusterShardAnnotationKey]
 	return nil
 }
 
-// ensureWorkspace creates the level's workspace unless it exists and returns it once it is
-// Ready.
-func (a applier) ensureWorkspace(ctx context.Context, level Level) (*tenancyv1alpha1.Workspace, error) {
+// ensureWorkspace creates the level's workspace at location unless it exists and returns
+// it once it is Ready.
+func (a applier) ensureWorkspace(ctx context.Context, level Level, location *tenancyv1alpha1.WorkspaceLocation) (*tenancyv1alpha1.Workspace, error) {
 	parent := logicalcluster.NewPath(level.Parent)
 	workspaces := a.client.Cluster(parent).TenancyV1alpha1().Workspaces()
 	ws := &tenancyv1alpha1.Workspace{
 		ObjectMeta: metav1.ObjectMeta{Name: level.Name},
-		Spec:       tenancyv1alpha1.WorkspaceSpec{Type: &level.Type},
+		Spec:       tenancyv1alpha1.WorkspaceSpec{Type: &level.Type, Location: location},
 	}
 	// Admission checks the type against an informer cache, so a type created a moment ago can
 	// be refused until the cache catches up; retrying the create for a bounded time covers it.
