@@ -42,11 +42,13 @@ func TestGroupForIsTheGroupKcpGivesARequesterFromTheSubject(t *testing.T) {
 			subject: marketplace.Subject{Cluster: "9k2mx:*"},
 		},
 		{
-			name:    "a workspace and everything below it by path has no group in stock kcp",
-			subject: marketplace.Subject{Path: "root:orgs:acme:team:*"},
+			name:      "a workspace and everything below it by path is the path group of that workspace",
+			subject:   marketplace.Subject{Path: "root:orgs:acme:team:*"},
+			wantGroup: "system:kcp:binding:path:root:orgs:acme:team",
+			wantOK:    true,
 		},
 		{
-			name:    "one workspace by path has no group",
+			name:    "one workspace by path has no group, a path group always covering everything below",
 			subject: marketplace.Subject{Path: "root:orgs:acme:team"},
 		},
 		{

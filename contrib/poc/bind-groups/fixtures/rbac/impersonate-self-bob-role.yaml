@@ -1,0 +1,33 @@
+# What bob needs in his account to impersonate himself with one warrant: the kubernetes
+# fork's legacy impersonation mode asks for verb impersonate on the core users and groups by
+# name and on authentication.k8s.io userextras/<key> with the extra's value as the name
+# (staging/src/k8s.io/apiserver/pkg/endpoints/filters/impersonation/mode.go:321-337,
+# 378-498). system:authenticated is added after the checks, so it needs no rule. The value
+# of the warrant is free JSON, so the userextras rule names no resource.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: impersonate-self-bob
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - users
+  resourceNames:
+  - oidc:bob@example.com
+  verbs:
+  - impersonate
+- apiGroups:
+  - ""
+  resources:
+  - groups
+  resourceNames:
+  - oidc:devs
+  verbs:
+  - impersonate
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - userextras/authorization.kcp.io/warrant
+  verbs:
+  - impersonate

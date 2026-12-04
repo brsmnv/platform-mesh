@@ -1,0 +1,2 @@
+kcp with the change: https://github.com/brsmnv/kcp.git at poc/apibinding-path-groups, commit c3d8575d6
+ok  	go.platform-mesh.io/contrib/poc/bind-groups/steps	469.506s

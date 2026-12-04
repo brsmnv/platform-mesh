@@ -33,8 +33,13 @@ func GroupFor(subject Subject) (string, bool) {
 		return "", false
 	}
 	if subject.Path != "" {
-		// Stock kcp has no group for a workspace by its path.
-		return "", false
+		// A path group stands for a workspace and everything below it, so only the notation
+		// with the suffix has one.
+		path, ok := strings.CutSuffix(subject.Path, SubtreeSuffix)
+		if !ok {
+			return "", false
+		}
+		return binder.PathGroup(path), true
 	}
 	if strings.HasSuffix(subject.Cluster, SubtreeSuffix) {
 		// Stock kcp has no group for a workspace and everything below it.
