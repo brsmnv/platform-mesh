@@ -1,0 +1,36 @@
+# In the provider workspace. In Platform Mesh the WorkspaceType provider would bind this by
+# default. Accepting the claims is the provider's consent to the marketplace writing RBAC here.
+apiVersion: apis.kcp.io/v1alpha2
+kind: APIBinding
+metadata:
+  name: marketplace-providers.platform-mesh.io
+spec:
+  reference:
+    export:
+      path: root:poc-marketplace
+      name: marketplace-providers.platform-mesh.io
+  permissionClaims:
+  - group: rbac.authorization.k8s.io
+    resource: clusterroles
+    verbs:
+    - create
+    - get
+    - list
+    - watch
+    - update
+    - delete
+    selector:
+      matchAll: true
+    state: Accepted
+  - group: rbac.authorization.k8s.io
+    resource: clusterrolebindings
+    verbs:
+    - create
+    - get
+    - list
+    - watch
+    - update
+    - delete
+    selector:
+      matchAll: true
+    state: Accepted

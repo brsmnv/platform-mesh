@@ -1,0 +1,17 @@
+# What the binder holds in its own account: the consumer side of kcp's APIBinding admission
+# checks only that the user may create APIBindings there. delete lets a test remove its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: apibindings-bob
+rules:
+- apiGroups:
+  - apis.kcp.io
+  resources:
+  - apibindings
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - delete

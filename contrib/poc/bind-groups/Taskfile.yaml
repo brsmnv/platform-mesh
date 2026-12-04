@@ -1,0 +1,94 @@
+# Copyright The Platform Mesh Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: '3'
+
+vars:
+  # Stock kcp: upstream at the commit the kcp changes under test are based on.
+  KCP_STOCK_REPO: https://github.com/kcp-dev/kcp.git
+  KCP_STOCK_REF: 30160d9e995a0fe4b57fd318e50807f3c3db0004
+  KCP_STOCK_DIR: '{{.TASKFILE_DIR}}/.fork/upstream'
+  # -timeout: every test starts a kcp of its own, so together they take longer than the 10
+  # minutes go test allows a package by default.
+  GO_TEST_LIVE: go test -count=1 -timeout 45m -tags poc ./steps/
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  lint:
+    desc: Run go vet (both build tags)
+    cmds:
+      - go vet ./...
+      - go vet -tags poc ./...
+
+  test:
+    desc: Run the unit tests (no kcp needed)
+    cmds:
+      - go test ./...
+
+  kcp-build:
+    internal: true
+    requires:
+      vars: [DIR, REPO, REF]
+    env:
+      # The go.work in this directory would otherwise claim the clone and refuse to build it.
+      GOWORK: "off"
+    cmds:
+      # Fetched on every build, so the binaries follow the branch.
+      - git init -q '{{.DIR}}'
+      - git -C '{{.DIR}}' fetch -q --depth 1 '{{.REPO}}' '{{.REF}}'
+      - git -C '{{.DIR}}' checkout -q --detach FETCH_HEAD
+      - make -C '{{.DIR}}' build WHAT="./cmd/kcp ./cmd/kcp-front-proxy ./cmd/cache-server ./cmd/sharded-test-server"
+
+  kcp-test:
+    internal: true
+    requires:
+      vars: [DIR, COMMAND]
+    preconditions:
+      - sh: test -x '{{.DIR}}/bin/sharded-test-server'
+        msg: 'no kcp binaries in {{.DIR}}/bin, run the build task first'
+    env:
+      # The harness takes the binaries from here and exports KCP_ASSET_* itself.
+      TEST_KCP_ASSETS: '{{.DIR}}/bin'
+      NO_GORUN: "true"
+    cmds:
+      - '{{.COMMAND}}'
+
+  build-stock:
+    desc: Fetch stock kcp into .fork/upstream and build its binaries
+    cmds:
+      - task: kcp-build
+        vars: {DIR: '{{.KCP_STOCK_DIR}}', REPO: '{{.KCP_STOCK_REPO}}', REF: '{{.KCP_STOCK_REF}}'}
+
+  test-e2e-stock:
+    desc: Run the live tests against stock kcp (build tag poc)
+    cmds:
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_STOCK_DIR}}'
+          COMMAND: '{{.GO_TEST_LIVE}} {{.ADDITIONAL_COMMAND_ARGS}}'
+
+  stop:
+    desc: Stop the kcp processes a killed test run left behind
+    cmds:
+      # Every process of a test run names its work directory under .test on its command line.
+      # [.] keeps the pattern from matching the command that carries it.
+      - pkill -TERM -f -- '{{.TASKFILE_DIR}}/[.]test/harness-' || true
+
+  clean:
+    desc: Remove the kcp work directories of the test runs
+    cmds:
+      - rm -rf -- .kcp* .test
