@@ -14,6 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package steps holds the results page writer and, behind the poc build tag, the rows of
-// the bind-groups PoC, which need running kcp binaries.
+// Package steps connects a test to kcp and, behind the poc build tag, holds the live tests
+// of the bind-groups PoC, which need running kcp binaries.
 package steps

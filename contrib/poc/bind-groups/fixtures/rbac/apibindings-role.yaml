@@ -1,5 +1,5 @@
 # What the binder holds in its own account: the consumer side of kcp's APIBinding admission
-# checks only that the user may create APIBindings there. delete lets a row remove its own.
+# checks only that the user may create APIBindings there. delete lets a test remove its own.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

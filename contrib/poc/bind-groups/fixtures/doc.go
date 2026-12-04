@@ -14,10 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package fixtures creates the kcp objects the bind-groups rows assume: a provider
-// workspace with the APIExport offer, the WorkspaceTypes org and account, a tree under
-// root:orgs, optionally placed on chosen shards, the WAC for the mock issuer, and the RBAC
-// of the bind check as plain manifests, from which ForExport derives an APIExport of a row's
-// own with its bind ClusterRole and ClusterRoleBinding. Apply is idempotent and never
-// updates, and uses the admin config on purpose because this is bootstrap.
+// Package fixtures creates the kcp objects the tests assume: a provider workspace, the
+// WorkspaceTypes org and account, a tree under root:orgs, the WAC for the mock issuer, the
+// binder's own RBAC as plain manifests, and the workspace of the marketplace service. Apply
+// is idempotent and never updates, and uses the admin config on purpose because this is
+// bootstrap.
 package fixtures

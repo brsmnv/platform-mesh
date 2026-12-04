@@ -21,14 +21,12 @@ package steps_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	authnv1 "k8s.io/api/authentication/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,13 +42,7 @@ import (
 	"go.platform-mesh.io/contrib/poc/bind-groups/steps"
 )
 
-const (
-	reconcileInterval = 250 * time.Millisecond
-	noGrant           = "(no ClusterRoleBinding)"
-	noSubjects        = "ClusterRoleBinding `%s` with no subject"
-)
-
-var marketplaceHeader = []string{"row", "MarketplacePolicy subjects in the org", "what the marketplace wrote in the provider workspace", "bob binds from", "expected", "status", "kcp's message", "phase", "after"}
+const reconcileInterval = 250 * time.Millisecond
 
 type marketplaceService struct {
 	urls fixtures.Marketplace
@@ -241,7 +233,7 @@ func bobArrivesIn(t, owner *testing.T, session steps.Session, bob *rest.Config, 
 		}
 	})
 	require.NoError(t, fixtures.GrantAPIBindingsToBinder(t.Context(), session.Admin, account, fixtures.BinderUser), "granting apibindings and workspace access to %s in %s", fixtures.BinderUser, account)
-	waitForScopedBinder(t, bob, bindTree{accountID: accountID})
+	waitForScopedBinder(t, bob, accountID)
 	bindings := clusterClient(t, bob).Cluster(logicalcluster.NewPath(accountID)).ApisV1alpha2().APIBindings()
 	require.Eventually(t, func() bool {
 		_, err := bindings.List(t.Context(), metav1.ListOptions{})
@@ -249,36 +241,6 @@ func bobArrivesIn(t, owner *testing.T, session steps.Session, bob *rest.Config, 
 	}, rbacLagTimeout, poll, "bob never got to list APIBindings in %s; a refusal of his bind there must come from the bind check and not from his own grants", account)
 }
 
-func subjectsOfPolicyCell(subjects []marketplace.Subject) string {
-	parts := make([]string, 0, len(subjects))
-	for _, subject := range subjects {
-		if subject.Path != "" {
-			parts = append(parts, fmt.Sprintf("`path: %q`", subject.Path))
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("`cluster: %q`", subject.Cluster))
-	}
-	return strings.Join(parts, ", ")
-}
-
 func grantCell(name string, subjects []rbacv1.Subject) string {
-	if len(subjects) == 0 {
-		return fmt.Sprintf(noSubjects, name)
-	}
 	return fmt.Sprintf("ClusterRoleBinding `%s` naming %s", name, subjectsCell(subjects))
-}
-
-func marketplacePreconditions(tree bindTree, service *marketplaceService, identity authnv1.UserInfo) [][]string {
-	rows := [][]string{
-		{"marketplace workspace", fmt.Sprintf("`%s`, holding the APIExports `%s` and `%s`; the objects are in `fixtures/marketplace/marketplace-workspace.yaml`", fixtures.MarketplacePath, fixtures.PolicyExportName, fixtures.ProvidersExportName)},
-		{"the marketplace service", fmt.Sprintf("the reconciler of the package `marketplace`, running in the test process as User `%s`: a client certificate with no group and no admin credential. Its only grants are in `%s`: workspace access and `apiexports/content` on its two APIExports", fixtures.MarketplaceUser, fixtures.MarketplacePath)},
-		{"where the marketplace reads MarketplacePolicies", fmt.Sprintf("`%s/clusters/*`, the virtual workspace of `%s`", service.urls.PoliciesURL, fixtures.PolicyExportName)},
-		{"where the marketplace writes ClusterRoles and ClusterRoleBindings", fmt.Sprintf("`%s/clusters/%s`, the virtual workspace of `%s`", service.urls.ProvidersURL, tree.providerID, fixtures.ProvidersExportName)},
-		{"org, where the org admin writes the MarketplacePolicy", fmt.Sprintf("`%s`, cluster `%s`; it binds `%s` (`fixtures/marketplace/org-workspace.yaml`). The org admin is the admin credential of the test", tree.org, tree.orgID, fixtures.PolicyExportName)},
-		{"provider workspace, where the bind SubjectAccessReview is decided", fmt.Sprintf("`%s`, cluster `%s`; it binds `%s` and accepts its claims on `clusterroles` and `clusterrolebindings` (`fixtures/marketplace/provider-workspace.yaml`)", tree.provider, tree.providerID, fixtures.ProvidersExportName)},
-		{"APIExport bob binds", fmt.Sprintf("a row's own, in `%s`; no resource schema, no permission claim. The test creates only the APIExport: the ClusterRole and the ClusterRoleBinding that allow its bind come from the marketplace", tree.provider)},
-		{"what the marketplace writes for a policy", "one ClusterRole and one ClusterRoleBinding per APIExport the policy allows the bind of, both named `marketplace:<org cluster>:<policy>:<export>`: the ClusterRole allows verb `bind` on `apis.kcp.io` `apiexports`, resourceNames that APIExport only, and the ClusterRoleBinding gives it to one group per subject kcp has a group for"},
-		{"account, where bob creates the APIBinding", fmt.Sprintf("`%s`, cluster `%s`", tree.account, tree.accountID)},
-	}
-	return append(rows, wacBobRows(identity)...)
 }

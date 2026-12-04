@@ -29,7 +29,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	authnv1 "k8s.io/api/authentication/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,7 +40,6 @@ import (
 	tenancyv1alpha1 "github.com/kcp-dev/sdk/apis/tenancy/v1alpha1"
 	kcpclientset "github.com/kcp-dev/sdk/client/clientset/versioned/cluster"
 
-	"go.platform-mesh.io/contrib/poc/bind-groups/binder"
 	"go.platform-mesh.io/contrib/poc/bind-groups/fixtures"
 	"go.platform-mesh.io/contrib/poc/bind-groups/harness"
 	"go.platform-mesh.io/contrib/poc/bind-groups/steps"
@@ -49,20 +47,14 @@ import (
 
 const (
 	workspaceAuthenticationGate = "WorkspaceAuthentication"
-	otherOrgName                = "other-corp"
-	belowAccountName            = "team"
 	bindRefusal                 = "no permission to bind to export "
 	apiBindingsResource         = "apibindings"
-	authenticatedGroup          = "system:authenticated"
 
 	rbacLagTimeout = 90 * time.Second
 	readyTimeout   = 90 * time.Second
 	cleanupTimeout = time.Minute
 	poll           = 250 * time.Millisecond
 	refusalHold    = 2 * time.Second
-
-	outcomeAdmitted = "admitted, Bound"
-	outcomeRefused  = "403, " + bindRefusal + "<export>, held"
 )
 
 var gateOn = map[string]bool{workspaceAuthenticationGate: true}
@@ -76,17 +68,12 @@ func stubOptions(shards int) harness.Options {
 }
 
 type bindTree struct {
-	provider      string
-	providerID    string
-	providerShard string
-	org           string
-	orgID         string
-	orgShard      string
-	otherOrgID    string
-	account       string
-	accountID     string
-	accountShard  fixtures.Shard
-	export        tenancyv1alpha1.APIExportReference
+	provider   string
+	providerID string
+	org        string
+	orgID      string
+	account    string
+	accountID  string
 }
 
 func buildTree(t *testing.T, session steps.Session, spec fixtures.Spec) bindTree {
@@ -95,23 +82,13 @@ func buildTree(t *testing.T, session steps.Session, spec fixtures.Spec) bindTree
 	applied := applyFixtures(t, session.Admin, spec)
 	org := orgPath(t, spec)
 	account := spec.TreePath
-	otherOrgID := ensureOtherOrg(t, session.Admin, spec)
-	ensureOfferExport(t, session.Admin, spec.ProviderPath)
-	createBindOfferRole(t, session.Admin, spec.ProviderPath)
-	deleteBindOfferRoleBinding(t, session.Admin, spec.ProviderPath)
-	accountShard := shardOf(t, session.Admin, account)
 	return bindTree{
-		provider:      spec.ProviderPath,
-		providerID:    applied.Clusters[spec.ProviderPath],
-		providerShard: applied.Shards[spec.ProviderPath],
-		org:           org,
-		orgID:         applied.Clusters[org],
-		orgShard:      applied.Shards[org],
-		otherOrgID:    otherOrgID,
-		account:       account,
-		accountID:     applied.Clusters[account],
-		accountShard:  accountShard,
-		export:        fixtures.OfferReference(spec.ProviderPath),
+		provider:   spec.ProviderPath,
+		providerID: applied.Clusters[spec.ProviderPath],
+		org:        org,
+		orgID:      applied.Clusters[org],
+		account:    account,
+		accountID:  applied.Clusters[account],
 	}
 }
 
@@ -135,41 +112,9 @@ func orgPath(t *testing.T, spec fixtures.Spec) string {
 	return ""
 }
 
-func ensureOtherOrg(t *testing.T, cfg *rest.Config, spec fixtures.Spec) string {
-	t.Helper()
-	parent := logicalcluster.NewPath(fixtures.OrgsPath)
-	client := clusterClient(t, cfg)
-	workspaces := client.Cluster(parent).TenancyV1alpha1().Workspaces()
-	ws := &tenancyv1alpha1.Workspace{
-		ObjectMeta: metav1.ObjectMeta{Name: otherOrgName},
-		Spec:       tenancyv1alpha1.WorkspaceSpec{Type: typeRef(fixtures.TypeOrg), Location: fixtures.OnShardOrAny(spec.DefaultShard)},
-	}
-	_, err := workspaces.Create(t.Context(), ws, metav1.CreateOptions{})
-	if !apierrors.IsAlreadyExists(err) {
-		require.NoError(t, err, "creating the second org %s", otherOrgName)
-	}
-	var cluster string
-	require.Eventually(t, func() bool {
-		current, err := workspaces.Get(t.Context(), otherOrgName, metav1.GetOptions{})
-		if err != nil {
-			return false
-		}
-		cluster = current.Spec.Cluster
-		return current.Status.Phase == "Ready"
-	}, readyTimeout, poll, "the second org %s never became Ready", otherOrgName)
-	return cluster
-}
-
 func typeRef(name tenancyv1alpha1.WorkspaceTypeName) *tenancyv1alpha1.WorkspaceTypeReference {
 	ref := fixtures.TypeRef(name)
 	return &ref
-}
-
-func shardOf(t *testing.T, cfg *rest.Config, path string) fixtures.Shard {
-	t.Helper()
-	shard, err := fixtures.ShardOf(t.Context(), cfg, path)
-	require.NoError(t, err, "reading the shard of %s", path)
-	return shard
 }
 
 func clusterClient(t *testing.T, cfg *rest.Config) kcpclientset.ClusterInterface {
@@ -177,54 +122,6 @@ func clusterClient(t *testing.T, cfg *rest.Config) kcpclientset.ClusterInterface
 	client, err := kcpclientset.NewForConfig(cfg)
 	require.NoError(t, err)
 	return client
-}
-
-func ensureOfferExport(t *testing.T, cfg *rest.Config, provider string) {
-	t.Helper()
-	require.NoError(t, fixtures.EnsureOfferExport(t.Context(), cfg, provider), "creating the APIExport offer in %s", provider)
-}
-
-func createBindOfferRole(t *testing.T, cfg *rest.Config, provider string) {
-	t.Helper()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		defer cancel()
-		if err := fixtures.DeleteBindOfferRole(ctx, cfg, provider); err != nil {
-			t.Errorf("deleting the bind ClusterRole in %s: %v", provider, err)
-		}
-	})
-	require.NoError(t, fixtures.CreateBindOfferRole(t.Context(), cfg, provider), "creating the bind ClusterRole in %s", provider)
-}
-
-func createBindOfferRoleBinding(t *testing.T, cfg *rest.Config, provider string, subjects []rbacv1.Subject) {
-	t.Helper()
-	if len(subjects) == 0 {
-		return
-	}
-	t.Cleanup(func() { deleteBindOfferRoleBinding(t, cfg, provider) })
-	require.NoError(t, fixtures.CreateBindOfferRoleBinding(t.Context(), cfg, provider, subjects), "creating the bind ClusterRoleBinding in %s for %s", provider, subjectsCell(subjects))
-}
-
-func createExportGrant(t *testing.T, cfg *rest.Config, provider, export string, subjects []rbacv1.Subject) tenancyv1alpha1.APIExportReference {
-	t.Helper()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		defer cancel()
-		if err := fixtures.DeleteExportGrant(ctx, cfg, provider, export); err != nil {
-			t.Errorf("deleting the APIExport %s and its bind ClusterRole and ClusterRoleBinding in %s: %v", export, provider, err)
-		}
-	})
-	require.NoError(t, fixtures.CreateExportGrant(t.Context(), cfg, provider, export, subjects), "creating the APIExport %s, ClusterRole and ClusterRoleBinding bind-%s in %s for %s", export, export, provider, subjectsCell(subjects))
-	return fixtures.ExportReference(provider, export)
-}
-
-func deleteBindOfferRoleBinding(t *testing.T, cfg *rest.Config, provider string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-	defer cancel()
-	if err := fixtures.DeleteBindOfferRoleBinding(ctx, cfg, provider); err != nil {
-		t.Errorf("deleting the bind ClusterRoleBinding in %s: %v", provider, err)
-	}
 }
 
 func grantAPIBindingsToBinder(t *testing.T, cfg *rest.Config, path string) {
@@ -244,22 +141,15 @@ type bindOutcome struct {
 	err     error
 	message string
 	phase   string
-	after   time.Duration
 	held    time.Duration
 }
 
 func createAPIBindingUntil(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference, admitted bool) bindOutcome {
 	t.Helper()
-	return createNamedAPIBindingUntil(t, cfg, clusterID, export, export.Export, nil, admitted)
-}
-
-func createNamedAPIBindingUntil(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference, name string, annotations map[string]string, admitted bool) bindOutcome {
-	t.Helper()
-	start := time.Now()
-	deadline := start.Add(rbacLagTimeout)
+	deadline := time.Now().Add(rbacLagTimeout)
 	var last bindOutcome
 	for {
-		last = createNamedAPIBinding(t, cfg, clusterID, export, name, annotations)
+		last = createAPIBinding(t, cfg, clusterID, export)
 		converged := last.err == nil
 		if !admitted {
 			converged = last.err != nil
@@ -268,28 +158,26 @@ func createNamedAPIBindingUntil(t *testing.T, cfg *rest.Config, clusterID string
 			break
 		}
 		if last.err == nil {
-			deleteAPIBindingAndWait(t, cfg, clusterID, name)
+			deleteAPIBindingAndWait(t, cfg, clusterID, export.Export)
 		}
 		time.Sleep(poll)
 	}
-	last.after = time.Since(start)
 	if !admitted && apierrors.IsForbidden(last.err) {
-		last = holdRefusal(t, cfg, clusterID, export, name, annotations, last)
+		last = holdRefusal(t, cfg, clusterID, export, last)
 	}
 	if last.err == nil {
-		last.phase = waitAPIBindingBound(t, cfg, clusterID, name)
+		last.phase = waitAPIBindingBound(t, cfg, clusterID, export.Export)
 	}
 	return last
 }
 
-func holdRefusal(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference, name string, annotations map[string]string, refused bindOutcome) bindOutcome {
+func holdRefusal(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference, refused bindOutcome) bindOutcome {
 	t.Helper()
 	start := time.Now()
 	for time.Since(start) < refusalHold {
 		time.Sleep(poll)
-		attempt := createNamedAPIBinding(t, cfg, clusterID, export, name, annotations)
+		attempt := createAPIBinding(t, cfg, clusterID, export)
 		if !apierrors.IsForbidden(attempt.err) {
-			attempt.after = refused.after
 			attempt.held = time.Since(start)
 			return attempt
 		}
@@ -298,10 +186,10 @@ func holdRefusal(t *testing.T, cfg *rest.Config, clusterID string, export tenanc
 	return refused
 }
 
-func createNamedAPIBinding(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference, name string, annotations map[string]string) bindOutcome {
+func createAPIBinding(t *testing.T, cfg *rest.Config, clusterID string, export tenancyv1alpha1.APIExportReference) bindOutcome {
 	t.Helper()
 	binding := &apisv1alpha2.APIBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Name: export.Export},
 		Spec: apisv1alpha2.APIBindingSpec{
 			Reference: apisv1alpha2.BindingReference{
 				Export: &apisv1alpha2.ExportBindingReference{Path: export.Path, Name: export.Export},
@@ -356,26 +244,15 @@ func groupSubject(name string) rbacv1.Subject {
 	return rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: name}
 }
 
-func userSubject(name string) rbacv1.Subject {
-	return rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: name}
-}
-
 func subjectsCell(subjects []rbacv1.Subject) string {
 	if len(subjects) == 0 {
-		return "(no ClusterRoleBinding)"
+		return "no subject"
 	}
 	parts := make([]string, 0, len(subjects))
 	for _, subject := range subjects {
 		parts = append(parts, subject.Kind+" `"+subject.Name+"`")
 	}
 	return strings.Join(parts, ", ")
-}
-
-func cell(s string) string {
-	if s == "" {
-		return "(none)"
-	}
-	return "`" + s + "`"
 }
 
 func statusMessage(err error) string {
@@ -387,56 +264,6 @@ func statusMessage(err error) string {
 		return status.Status().Message
 	}
 	return fmt.Sprint(err)
-}
-
-func afterCell(after, held time.Duration) string {
-	if held == 0 {
-		return after.Round(time.Millisecond).String()
-	}
-	return fmt.Sprintf("%s, held %s", after.Round(time.Millisecond), held.Round(100*time.Millisecond))
-}
-
-func identityCell(info authnv1.UserInfo) string {
-	scopes := info.Extra[binder.ScopesExtra]
-	warrants := info.Extra[binder.WarrantExtra]
-	return fmt.Sprintf("user %s, groups %s, scopes %s, warrants %s",
-		cell(info.Username), cell(strings.Join(info.Groups, ", ")), cell(strings.Join(extraValues(scopes), ", ")), cell(strings.Join(extraValues(warrants), " | ")))
-}
-
-func extraValues(v authnv1.ExtraValue) []string { return []string(v) }
-
-type rowSink struct {
-	rows [][]string
-}
-
-func byBuild(stock, fork string) string {
-	if steps.ForkBuild() {
-		return fork
-	}
-	return stock
-}
-
-func recordSection(t *testing.T, title, intro string, preconditions [][]string, header []string, sink *rowSink) {
-	t.Helper()
-	preconditions = append([][]string{{"kcp build", byBuild("stock kcp: ", "kcp with the change under test: ") + steps.KcpSource()}}, preconditions...)
-	t.Cleanup(func() {
-		body := intro + "\n\n" + steps.MarkdownTable([]string{"precondition", "value"}, preconditions) + "\n" + steps.MarkdownTable(header, sink.rows)
-		path, err := steps.RecordBindGroups(steps.KcpVersionLabel(context.Background()), title, body)
-		if err != nil {
-			t.Errorf("recording %q: %v", title, err)
-			return
-		}
-		t.Logf("recorded %q in %s", title, path)
-	})
-}
-
-func (s *rowSink) add(cells ...string) { s.rows = append(s.rows, cells) }
-
-func expectedCell(admitted bool) string {
-	if admitted {
-		return outcomeAdmitted
-	}
-	return outcomeRefused
 }
 
 func requireRefusedBindTo(t *testing.T, outcome bindOutcome, export tenancyv1alpha1.APIExportReference) {
@@ -459,31 +286,4 @@ func requireBindOutcomeTo(t *testing.T, outcome bindOutcome, export tenancyv1alp
 
 func exportPathOf(export tenancyv1alpha1.APIExportReference) string {
 	return logicalcluster.NewPath(export.Path).Join(export.Export).String()
-}
-
-func ownExportSentence(binderName, named string) string {
-	return fmt.Sprintf("Each row has its own APIExport in the provider workspace, with a ClusterRole `bind-<export>` that allows `bind` on that APIExport only and a ClusterRoleBinding `bind-<export>` naming %s, and %s binds that APIExport, so no row's grant allows another row's bind and the rows do not depend on their order.", named, binderName)
-}
-
-func ownExportRows(tree bindTree, binderName string) [][]string {
-	return [][]string{
-		{"APIExport " + binderName + " binds", fmt.Sprintf("a row's own, in `%s`, named in the column `APIExport`; no resource schema, no permission claim", tree.provider)},
-		{"ClusterRole and ClusterRoleBinding in the provider workspace", "per row, both named `bind-<export>`: the ClusterRole allows verb `bind` on `apis.kcp.io` `apiexports`, resourceNames the row's APIExport only, and the ClusterRoleBinding binds it to the row's subjects, so no row's grant allows another row's bind"},
-	}
-}
-
-func ownExportPreconditions(tree bindTree, identity authnv1.UserInfo) [][]string {
-	rows := append(ownExportRows(tree, "bob"), [][]string{
-		{"provider workspace, where the bind SubjectAccessReview is decided", fmt.Sprintf("`%s`, cluster `%s`", tree.provider, tree.providerID)},
-		{"org", fmt.Sprintf("`%s`, cluster `%s`", tree.org, tree.orgID)},
-		{"account, where bob creates the APIBinding", fmt.Sprintf("`%s`, cluster `%s`", tree.account, tree.accountID)},
-	}...)
-	return append(rows, wacBobRows(identity)...)
-}
-
-func twoShardSpec() fixtures.Spec {
-	return fixtures.Spec{
-		Shards:       map[string]string{fixtures.DefaultProviderPath: fixtures.SecondShard, "root:orgs:acme-corp": fixtures.SecondShard},
-		DefaultShard: fixtures.RootShard,
-	}
 }

@@ -24,7 +24,7 @@ import (
 
 // OrgType is the WorkspaceType of the first level under OrgsPath. It sits only under a
 // universal workspace. Unlike Platform Mesh's org type it binds nothing by default: the
-// rows bind by hand and need the type only to carry the WAC.
+// tests bind by hand and need the type only to carry the WAC.
 func OrgType() *tenancyv1alpha1.WorkspaceType {
 	return treeType(TypeOrg, TypeRef(TypeUniversal))
 }

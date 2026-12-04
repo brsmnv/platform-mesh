@@ -98,7 +98,7 @@ func ApplyMarketplace(ctx context.Context, cfg *rest.Config, orgPath, providerPa
 		return Marketplace{}, err
 	}
 	for _, level := range levels {
-		if _, err := a.ensureWorkspace(ctx, level, nil); err != nil {
+		if _, err := a.ensureWorkspace(ctx, level); err != nil {
 			return Marketplace{}, err
 		}
 	}
@@ -126,19 +126,6 @@ func ApplyMarketplace(ctx context.Context, cfg *rest.Config, orgPath, providerPa
 		return Marketplace{}, err
 	}
 	return Marketplace{PoliciesURL: policiesURL, ProvidersURL: providersURL}, nil
-}
-
-// EnsureExport creates an APIExport like OfferExport named name in providerPath unless it
-// exists, with no ClusterRole and no ClusterRoleBinding: whoever may bind it is left to the
-// marketplace.
-func EnsureExport(ctx context.Context, cfg *rest.Config, providerPath, name string) error {
-	client, err := kcpclientset.NewForConfig(cfg)
-	if err != nil {
-		return fmt.Errorf("building the kcp client: %w", err)
-	}
-	export := OfferExport()
-	export.Name = name
-	return applier{client: client}.ensureExport(ctx, logicalcluster.NewPath(providerPath), export)
 }
 
 // CreatePolicy creates policy in the workspace at path, as an org admin would. The kind is
