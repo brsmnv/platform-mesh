@@ -36,9 +36,8 @@ func GroupFor(subject Subject) (string, bool) {
 		// Stock kcp has no group for a workspace by its path.
 		return "", false
 	}
-	if strings.HasSuffix(subject.Cluster, SubtreeSuffix) {
-		// Stock kcp has no group for a workspace and everything below it.
-		return "", false
+	if id, ok := strings.CutSuffix(subject.Cluster, SubtreeSuffix); ok {
+		return binder.ClusterSubtreeGroup(id), true
 	}
 	return binder.ClusterGroup(subject.Cluster), true
 }

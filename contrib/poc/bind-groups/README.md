@@ -101,7 +101,78 @@ In the code this is one function, `GroupFor` in `marketplace/subject.go`. On `po
 knows the first line. Each of the two branches adds its own line and nothing else on the Platform
 Mesh side.
 
-## The test on this branch
+## This branch: subtree groups
+
+The scenario, `TestBobBindsWhatAMarketplacePolicyNamingHisOrgAndEverythingBelowItAllows`:
+
+1. The org admin writes one MarketplacePolicy whose only subject is `cluster: "<org ID>:*"`.
+2. The marketplace writes one ClusterRoleBinding naming `system:cluster-subtree:<org ID>`.
+3. bob creates an APIBinding in his account. It must be admitted.
+4. An account is created in the org afterwards, and nothing else changes. bob creates an
+   APIBinding there. It must be admitted.
+
+The test asserts both binds are admitted. On stock kcp nothing gives bob the group, so both binds
+are refused and the test fails. With the kcp change it passes. kcp's answers on both builds are in
+[`results/scenario.md`](results/scenario.md).
+
+### The kcp change
+
+The kcp change has two halves, like `system:cluster:<ID>` itself.
+
+- **kcp** (`brsmnv/kcp`, branch `poc/cluster-subtree-groups`): when a user logs in through a WAC,
+  the front proxy already sets the extras `authentication.kcp.io/scopes` and
+  `authentication.kcp.io/cluster-name` for the target workspace. It now also sets
+  `authentication.kcp.io/cluster-ancestors`: the logical cluster IDs from the parent of that
+  workspace up to the top of the tree, parent first, read from the index the front proxy keeps.
+- **kubernetes fork** (`brsmnv/kubernetes`, branch `poc/cluster-subtree-groups`, pinned in the
+  `go.mod` of the kcp branch): a user outside its scope gets, next to `system:cluster:<ID>`, one
+  group `system:cluster-subtree:<ID>` for its own workspace and for each ancestor.
+
+Nothing in it is specific to `bind`, and APIBinding admission is not changed.
+
+For the marketplace this is one case in `GroupFor` (`marketplace/subject.go`): the subject
+`cluster: "<org ID>:*"` of a MarketplacePolicy becomes the group
+`system:cluster-subtree:<org ID>`. It needs no lookup, since the policy already holds the ID,
+and nothing has to happen when an account is created.
+
+The ClusterRoleBinding that allows an org and everything below it:
+
+```yaml
+kind: ClusterRoleBinding
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: system:cluster-subtree:<logical cluster ID of the org>
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bind-offer    # verb bind on apiexports, resourceNames [offer]
+```
+
+### The other tests on this branch
+
+They test the kcp change by itself, with a ClusterRoleBinding written by hand, and run only
+against kcp with the change. `task test-e2e-fork` runs them together with the scenario and the
+test of `poc/bind-groups`; go test's verdict is in [`results/all-tests.txt`](results/all-tests.txt).
+
+| Test | Claim |
+|---|---|
+| `TestBobThroughTheWACAsksForHisSelfSubjectReviewAndBindsWhileAClusterRoleBindingNamesAClusterSubtreeGroup` | bob's identity lists his ancestors; the subtree group of his org, of his own account and of `root` admit him, the one of another org does not |
+| `TestBobThroughTheWACInAnAccountNestedInAnAccountAsksForHisSelfSubjectReviewAndBindsWhileAClusterRoleBindingNamesTheClusterSubtreeGroupOfAnAncestor` | from an account nested in an account, the subtree group of the parent account and of the org admit him |
+| `TestOnTwoShardsBobThroughTheWACAsksForHisSelfSubjectReviewAndBindsWhileAClusterRoleBindingNamesAClusterSubtreeGroup` | the same with account, org and provider spread over two shards |
+| `TestBobThroughTheWACBindsWhileAClusterRoleBindingNamesTheClusterSubtreeGroupOfHisOrgBeforeAndAfterTheOrgIsDeletedAndCreatedAgainAtTheSamePath` | an org deleted and created again at the same path has a new ID, so the grant naming the old ID no longer admits |
+| `TestBobThroughTheWACImpersonatesHimselfAndSendsTheClusterAncestorsExtraOrAClusterSubtreeGroup` | bob cannot give himself the extra or the group, neither as an impersonation header nor inside a warrant |
+| `TestABinderWithoutAScopeExtraAssertsAClusterSubtreeGroupInItsOwnClientCertificate` | a client certificate the front proxy accepts can assert the group, as with `system:cluster:<ID>` |
+
+Known limits of the change:
+
+- Only users who log in through a WAC at the front proxy get the extra. Service accounts, and
+  users of a shard reached without the front proxy, do not.
+- An impersonated user does not get the ancestors, because kcp refuses the extra as an
+  impersonation header. The test with bob impersonating himself asserts this.
+- The grant names logical cluster IDs, so it does not follow a path.
+
+## The test of `poc/bind-groups`
 
 `TestBobBindsWhatAMarketplacePolicyNamingAccountsByClusterIDAllows` plays the flow with what
 stock kcp offers, in four steps:
@@ -113,7 +184,7 @@ stock kcp offers, in four steps:
 4. The org admin deletes the policy. The ClusterRole and the ClusterRoleBinding are gone, and
    bob's bind is refused.
 
-Step 2 is the problem the two branches solve.
+Step 2 is the problem this branch solves.
 
 ## Branches
 
@@ -135,12 +206,18 @@ Taskfile).
 ```bash
 task test              # unit tests, no kcp needed
 task build-stock       # fetch stock kcp into .fork/upstream and build it
-task test-e2e-stock    # the live test against stock kcp
+task build-fork        # fetch kcp with the change into .fork/subtree-groups and build it
+task scenario-stock    # the scenario against stock kcp: fails, both binds refused
+task scenario-fork     # the scenario against kcp with the change: passes
+task test-e2e-fork     # every live test against kcp with the change
 task stop              # stop kcp processes a killed run left behind
 ```
 
-A build task fetches its branch again every time, so the binaries follow the branch. A live test
-starts and stops a kcp of its own: front proxy, shard, cache server.
+The two scenario tasks write `results/scenario.md`, one section per build. `task test-e2e-fork`
+writes `results/all-tests.txt`.
+
+A build task fetches its branch again every time, so the binaries follow the branch. Every live
+test starts and stops a kcp of its own: front proxy, one or two shards, cache server.
 
 ## How the live tests work
 
@@ -174,9 +251,10 @@ starts and stops a kcp of its own: front proxy, shard, cache server.
 | `harness/` | Starts and stops a sharded kcp through `envtest.Sharded` of `kcp-dev/multicluster-provider`; hands out the admin config and client certificates signed by the harness client CA |
 | `issuer/` | The mock OIDC issuer over TLS with a throwaway CA |
 | `marketplace/` | The stand-in for the marketplace service: the kind MarketplacePolicy, the translation of a subject into a group (`subject.go`), the ClusterRole and ClusterRoleBinding of a grant, and the reconciler with its two clients for the virtual workspaces |
-| `fixtures/` | The objects the tests assume: the provider workspace, the WorkspaceTypes `org` and `account`, the tree under `root:orgs`, the WAC, bob's own RBAC as plain manifests in `fixtures/rbac/`, and the marketplace's workspace, APIExports and APIBindings as plain manifests in `fixtures/marketplace/` |
-| `binder/` | How kcp spells bob's identity, free of kcp imports: the scope extra and the group names |
-| `steps/` | The live tests behind the build tag `poc` (`*_poc_test.go`) and their helpers |
+| `fixtures/` | The objects the tests assume: the provider workspace, the WorkspaceTypes `org` and `account`, the tree under `root:orgs` (optionally placed on chosen shards), the WAC, bob's own RBAC as plain manifests in `fixtures/rbac/`, and the marketplace's workspace, APIExports and APIBindings as plain manifests in `fixtures/marketplace/` |
+| `binder/` | How kcp spells bob's identity, free of kcp imports: the extras kcp reads, the group names, and the impersonation headers of a requester that sends extras or a warrant itself |
+| `steps/` | The live tests behind the build tag `poc` (`*_poc_test.go`), their helpers, and the writer of `results/scenario.md` |
+| `results/` | What the last runs answered |
 
 `go.work` in this directory holds `use .` only, so the root `go.work` never sees this module.
 

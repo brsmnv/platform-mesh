@@ -19,9 +19,22 @@ vars:
   KCP_STOCK_REPO: https://github.com/kcp-dev/kcp.git
   KCP_STOCK_REF: 30160d9e995a0fe4b57fd318e50807f3c3db0004
   KCP_STOCK_DIR: '{{.TASKFILE_DIR}}/.fork/upstream'
+  KCP_STOCK_SOURCE: "{{.KCP_STOCK_REPO}}, commit $(git -C '{{.KCP_STOCK_DIR}}' rev-parse --short=9 HEAD)"
+  # The kcp change under test: a name for it and the repository and branch that hold it.
+  KCP_FORK_NAME: subtree-groups
+  KCP_FORK_REPO: https://github.com/brsmnv/kcp.git
+  KCP_FORK_REF: poc/cluster-subtree-groups
+  KCP_FORK_DIR: '{{.TASKFILE_DIR}}/.fork/{{.KCP_FORK_NAME}}'
+  KCP_FORK_SOURCE: "{{.KCP_FORK_REPO}} at {{.KCP_FORK_REF}}, commit $(git -C '{{.KCP_FORK_DIR}}' rev-parse --short=9 HEAD)"
   # -timeout: every test starts a kcp of its own, so together they take longer than the 10
   # minutes go test allows a package by default.
   GO_TEST_LIVE: go test -count=1 -timeout 45m -tags poc ./steps/
+  # The scenario: one test, which says what the kcp change is for. It writes kcp's answers
+  # into results/scenario.md, one section per kcp build.
+  SCENARIO: TestBobBindsWhatAMarketplacePolicyNamingHisOrgAndEverythingBelowItAllows
+  GO_TEST_SCENARIO: go test -count=1 -timeout 20m -tags poc -run '^{{.SCENARIO}}$' ./steps/
+  ALL_TESTS_LOG: '{{.TASKFILE_DIR}}/.test/all-tests.log'
+  ALL_TESTS_RESULT: '{{.TASKFILE_DIR}}/results/all-tests.txt'
 
 tasks:
   default:
@@ -80,6 +93,43 @@ tasks:
         vars:
           DIR: '{{.KCP_STOCK_DIR}}'
           COMMAND: '{{.GO_TEST_LIVE}} {{.ADDITIONAL_COMMAND_ARGS}}'
+
+  build-fork:
+    desc: Fetch kcp with the change under test into .fork/{{.KCP_FORK_NAME}} and build its binaries
+    cmds:
+      - task: kcp-build
+        vars: {DIR: '{{.KCP_FORK_DIR}}', REPO: '{{.KCP_FORK_REPO}}', REF: '{{.KCP_FORK_REF}}'}
+
+  scenario-stock:
+    desc: Run the scenario against stock kcp, where it fails
+    cmds:
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_STOCK_DIR}}'
+          COMMAND: KCP_SOURCE="{{.KCP_STOCK_SOURCE}}" {{.GO_TEST_SCENARIO}}
+
+  scenario-fork:
+    desc: Run the scenario against kcp with the change under test, where it passes
+    cmds:
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_FORK_DIR}}'
+          COMMAND: KCP_FORK=true KCP_SOURCE="{{.KCP_FORK_SOURCE}}" {{.GO_TEST_SCENARIO}}
+
+  test-e2e-fork:
+    desc: Run every live test against kcp with the change under test and keep go test's verdict in results/all-tests.txt
+    cmds:
+      - mkdir -p '{{.TASKFILE_DIR}}/.test' '{{.TASKFILE_DIR}}/results'
+      - task: kcp-test
+        vars:
+          DIR: '{{.KCP_FORK_DIR}}'
+          # The verdict lines of go test go into the results file whether the run passes or not.
+          COMMAND: >-
+            set -o pipefail;
+            status=0;
+            KCP_FORK=true KCP_SOURCE="{{.KCP_FORK_SOURCE}}" {{.GO_TEST_LIVE}} {{.ADDITIONAL_COMMAND_ARGS}} 2>&1 | tee '{{.ALL_TESTS_LOG}}' || status=$?;
+            { echo "kcp with the change: {{.KCP_FORK_SOURCE}}"; grep -E '^(ok|FAIL|---[[:space:]]FAIL)[[:space:]:]' '{{.ALL_TESTS_LOG}}'; } > '{{.ALL_TESTS_RESULT}}';
+            exit $status
 
   stop:
     desc: Stop the kcp processes a killed test run left behind

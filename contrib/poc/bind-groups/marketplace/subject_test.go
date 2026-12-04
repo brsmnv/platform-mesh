@@ -38,8 +38,10 @@ func TestGroupForIsTheGroupKcpGivesARequesterFromTheSubject(t *testing.T) {
 			wantOK:    true,
 		},
 		{
-			name:    "a workspace and everything below it by logical cluster ID has no group in stock kcp",
-			subject: marketplace.Subject{Cluster: "9k2mx:*"},
+			name:      "a workspace and everything below it by logical cluster ID is the subtree group of that workspace",
+			subject:   marketplace.Subject{Cluster: "9k2mx:*"},
+			wantGroup: "system:cluster-subtree:9k2mx",
+			wantOK:    true,
 		},
 		{
 			name:    "a workspace and everything below it by path has no group in stock kcp",
