@@ -17,17 +17,73 @@ limitations under the License.
 package marketplace
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 
 	pmmarketplacev1alpha1 "go.platform-mesh.io/apis/marketplace/v1alpha1"
 
+	"k8s.io/apimachinery/pkg/apis/meta/internalversion"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	ctrlruntimeclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kcp-dev/logicalcluster/v3"
+	mcpcache "github.com/kcp-dev/multicluster-provider/pkg/cache"
 	kcpapisv1alpha1 "github.com/kcp-dev/sdk/apis/apis/v1alpha1"
 	kcpapisv1alpha2 "github.com/kcp-dev/sdk/apis/apis/v1alpha2"
+	"github.com/kcp-dev/virtual-workspace-framework/pkg/forwardingregistry"
 )
+
+// Items answers list requests for the items resource, one for every APIExport
+// a provider offers.
+// An Item names the APIBinding of the requested workspace if it
+// already binds the export.
+func Items(
+	exports mcpcache.Lister,
+	bindings func(context.Context, string) (ctrlruntimeclient.Client, error),
+) forwardingregistry.StorageWrapper {
+	return forwardingregistry.StorageWrapperFunc(func(_ schema.GroupResource, storage *forwardingregistry.StoreFuncs) {
+		storage.ListerFunc = func(ctx context.Context, _ *internalversion.ListOptions) (runtime.Object, error) {
+			cluster := genericapirequest.ClusterFrom(ctx).Name.String()
+
+			cl, err := bindings(ctx, cluster)
+			if err != nil {
+				return nil, fmt.Errorf("getting client for %s: %w", cluster, err)
+			}
+
+			var bindingList kcpapisv1alpha1.APIBindingList
+			if err := cl.List(ctx, &bindingList); err != nil {
+				return nil, fmt.Errorf("listing apibindings of %s: %w", cluster, err)
+			}
+
+			var exportList kcpapisv1alpha2.APIExportList
+			if err := exports.List(ctx, &exportList); err != nil {
+				return nil, fmt.Errorf("listing apiexports: %w", err)
+			}
+
+			var results unstructured.UnstructuredList
+			results.SetGroupVersionKind(pmmarketplacev1alpha1.SchemeGroupVersion.WithKind("ItemList"))
+
+			for _, item := range itemsFrom(exportList.Items, bindingList.Items) {
+				obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&item)
+				if err != nil {
+					return nil, fmt.Errorf("converting item %s to unstructured: %w", item.Name, err)
+				}
+
+				us := unstructured.Unstructured{Object: obj}
+				us.SetGroupVersionKind(pmmarketplacev1alpha1.SchemeGroupVersion.WithKind("Item"))
+				results.Items = append(results.Items, us)
+			}
+
+			return &results, nil
+		}
+	})
+}
 
 // itemsFrom returns one item per offered APIExport, ordered by name. The
 // bindings are the APIBindings of the requesting workspace.
