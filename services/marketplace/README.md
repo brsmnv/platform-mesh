@@ -3,7 +3,7 @@
 
 # Platform Mesh marketplace
 
-A kcp virtual workspace that serves `MarketplaceEntry` resources to the marketplace UI. It sits behind the kcp front-proxy at `/services/marketplace`.
+A kcp virtual workspace that serves `MarketplaceEntry` and `Item` resources to the marketplace UI. It sits behind the kcp front-proxy at `/services/marketplace`.
 
 A list in a workspace returns one entry per APIExport of every provider: the provider's `ProviderMetadata`, the `APIExport`, and the name of the `APIBinding` in that workspace if the export is bound there. Nothing is stored; entries are computed per request.
 

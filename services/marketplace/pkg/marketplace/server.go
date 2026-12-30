@@ -49,6 +49,29 @@ import (
 
 var Name = "marketplace"
 
+const (
+	entriesSchemaFile = "apiresourceschema-marketplaceentries.marketplace.platform-mesh.io.yaml"
+	itemsSchemaFile   = "apiresourceschema-items.marketplace.platform-mesh.io.yaml"
+)
+
+// resourceSchema reads a generated APIResourceSchema and names the resource.
+func resourceSchema(file string) (*kcpapisv1alpha1.APIResourceSchema, schema.GroupVersionResource, error) {
+	raw, err := fs.ReadFile(resources.Resources, file)
+	if err != nil {
+		return nil, schema.GroupVersionResource{}, err
+	}
+	var resourceSchema kcpapisv1alpha1.APIResourceSchema
+	if err := yaml.Unmarshal(raw, &resourceSchema); err != nil {
+		return nil, schema.GroupVersionResource{}, err
+	}
+
+	return &resourceSchema, schema.GroupVersionResource{
+		Group:    resourceSchema.Spec.Group,
+		Version:  resourceSchema.Spec.Versions[0].Name,
+		Resource: resourceSchema.Spec.Names.Plural,
+	}, nil
+}
+
 func VirtualWorkspaceBaseURL() string {
 	return path.Join("/services", "marketplace")
 }
@@ -60,6 +83,7 @@ func BuildVirtualWorkspace(
 	kcpClusterClient kcpclientset.ClusterInterface,
 	virtualWorkspaceBaseURL string,
 	provider *apiexport.Provider,
+	offered *apiexport.Provider,
 ) virtualrootapiserver.NamedVirtualWorkspace {
 	clusterResolver := proxy.NewClusterResolver(kcpClusterClient)
 
@@ -80,39 +104,29 @@ func BuildVirtualWorkspace(
 			),
 			ReadyChecker: framework.ReadyFunc(func() error { return nil }),
 			BootstrapAPISetManagement: func(mainConfig genericapiserver.CompletedConfig) (kcpapidefinition.APIDefinitionSetGetter, error) {
-				raw, err := fs.ReadFile(resources.Resources, "apiresourceschema-marketplaceentries.marketplace.platform-mesh.io.yaml")
+				entriesSchema, entriesGVR, err := resourceSchema(entriesSchemaFile)
 				if err != nil {
 					return nil, err
 				}
-				var resourceSchema kcpapisv1alpha1.APIResourceSchema
-				if err := yaml.Unmarshal(raw, &resourceSchema); err != nil {
+				itemsSchema, itemsGVR, err := resourceSchema(itemsSchemaFile)
+				if err != nil {
 					return nil, err
 				}
 
-				marketplaceFilter := Entries(
-					provider.Lister(),
-					func(ctx context.Context, name string) (ctrlruntimeclient.Client, error) {
-						cl, err := provider.Get(ctx, multicluster.ClusterName(name))
-						if err != nil {
-							return nil, err
-						}
-						return cl.GetClient(), nil
-					},
-					cfg,
-				)
-
-				storageProvider := storage.CreateStorageProviderFunc(
-					dynamicClient,
-					marketplaceFilter,
-				)
-
-				gvr := schema.GroupVersionResource{
-					Group:    resourceSchema.Spec.Group,
-					Version:  resourceSchema.Spec.Versions[0].Name,
-					Resource: resourceSchema.Spec.Names.Plural,
+				bindings := func(ctx context.Context, name string) (ctrlruntimeclient.Client, error) {
+					cl, err := provider.Get(ctx, multicluster.ClusterName(name))
+					if err != nil {
+						return nil, err
+					}
+					return cl.GetClient(), nil
 				}
 
-				return apidefinition.NewSingleResourceProvider(mainConfig, gvr, &resourceSchema, storageProvider), nil
+				return merge(
+					apidefinition.NewSingleResourceProvider(mainConfig, entriesGVR, entriesSchema,
+						storage.CreateStorageProviderFunc(dynamicClient, Entries(provider.Lister(), bindings, cfg))),
+					apidefinition.NewSingleResourceProvider(mainConfig, itemsGVR, itemsSchema,
+						storage.CreateStorageProviderFunc(dynamicClient, Items(offered.Lister(), bindings))),
+				), nil
 			},
 		},
 	}

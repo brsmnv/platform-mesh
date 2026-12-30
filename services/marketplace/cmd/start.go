@@ -37,6 +37,8 @@ import (
 	virtualrootapiserver "github.com/kcp-dev/virtual-workspace-framework/pkg/rootapiserver"
 )
 
+const providersEndpointSlice = "providers.marketplace.platform-mesh.io"
+
 var (
 	scheme = runtime.NewScheme()
 )
@@ -62,14 +64,24 @@ var startCmd = &cobra.Command{
 				return nil, err
 			}
 
-			go func() {
-				if err := provider.Start(ctx, nil); err != nil {
-					klog.ErrorS(err, "apiexport provider stopped with error")
-				}
-			}()
+			// The APIExports the providers offer
+			offered, err := apiexport.New(clients.ProviderConfig, providersEndpointSlice, apiexport.Options{
+				Scheme: scheme,
+			})
+			if err != nil {
+				return nil, err
+			}
+
+			for _, p := range []*apiexport.Provider{provider, offered} {
+				go func() {
+					if err := p.Start(ctx, nil); err != nil {
+						klog.ErrorS(err, "apiexport provider stopped with error")
+					}
+				}()
+			}
 
 			return []virtualrootapiserver.NamedVirtualWorkspace{
-				marketplace.BuildVirtualWorkspace(ctx, cfg, clients.Dynamic, clients.Cluster, marketplace.VirtualWorkspaceBaseURL(), provider),
+				marketplace.BuildVirtualWorkspace(ctx, cfg, clients.Dynamic, clients.Cluster, marketplace.VirtualWorkspaceBaseURL(), provider, offered),
 			}, nil
 		})
 	},

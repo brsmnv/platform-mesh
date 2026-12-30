@@ -1,5 +1,5 @@
 ## Repository Description
-- `marketplace` is the kcp virtual workspace serving `MarketplaceEntry` resources to the marketplace UI.
+- `marketplace` is the kcp virtual workspace serving `MarketplaceEntry` and `Item` resources to the marketplace UI.
 - This is a Go API server built on [kcp](https://github.com/kcp-dev/kcp) and Kubernetes apiserver libraries.
 - The `Policy` resources of the same API group are reconciled by `operators/marketplace-operator`, not here.
 - Read the org-wide [AGENTS.md](https://github.com/platform-mesh/.github/blob/main/AGENTS.md) for general conventions.
@@ -12,17 +12,18 @@
 
 ## Project Structure
 - `cmd`: CLI entrypoint; `cmd/start.go` hands the marketplace workspace to the server.
-- `apis/marketplace/v1alpha1` (repo root): the `MarketplaceEntry` and `Policy` types.
-- `pkg/marketplace`: the virtual workspace (`server.go`) and the storage filter computing the entries (`filter.go`).
+- `apis/marketplace/v1alpha1` (repo root): the `MarketplaceEntry`, `Item` and `Policy` types.
+- `pkg/marketplace`: the virtual workspace (`server.go`) and the list functions computing the entries (`filter.go`) and the items (`items.go`).
 - `golang-commons/virtual-workspaces` (repo root, module `go.platform-mesh.io/golang-commons/virtual-workspaces`): the shared virtual workspace API server — `server` (flags, bootstrap), `authentication`, `authorization`, `proxy`, `storage`, `path`, `apidefinition`.
 - `pkg/config`: flags of the marketplace workspace.
 - `config/crd`, `apis/static-assets/resources/marketplace`: generated resource output.
 
 ## Architecture
-A kcp virtual workspace server serving one resource, `MarketplaceEntry`.
+A kcp virtual workspace server serving two resources, `MarketplaceEntry` and `Item`. Neither is stored; both lists are computed per request.
 
-- `pkg/marketplace/server.go` bootstraps a dynamic virtual workspace from the embedded, generated APIResourceSchema.
-- `pkg/marketplace/filter.go` replaces the list: entries are computed per request from ProviderMetadata, APIExports and the APIBindings of the requested workspace.
+- `pkg/marketplace/server.go` bootstraps a dynamic virtual workspace from the embedded, generated APIResourceSchemas, one per resource (`merge.go` joins them).
+- `pkg/marketplace/filter.go` computes the entries from ProviderMetadata, APIExports and the APIBindings of the requested workspace.
+- `pkg/marketplace/items.go` computes the items from the APIExports labelled `marketplace.platform-mesh.io/offered: "true"`, read through the `providers.marketplace.platform-mesh.io` export, and the APIBindings of the requested workspace.
 - The custom authenticator validates bearer tokens by probing the upstream kcp `/version` endpoint for the resolved cluster path; authorization is intentionally lightweight.
 - The server packages live in `golang-commons/virtual-workspaces` and are shared with `operators/extension-manager-operator/virtual-workspace` (the contentconfigurations virtual workspace); run both modules' tests after changing them.
 
