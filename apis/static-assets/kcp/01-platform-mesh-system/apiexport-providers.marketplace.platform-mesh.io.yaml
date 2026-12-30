@@ -18,8 +18,20 @@ metadata:
   name: providers.marketplace.platform-mesh.io
 spec:
   # A provider workspace binds this export to let the marketplace controller
-  # write the RBAC that allows consumers to bind the provider's APIExports.
+  # write the RBAC that allows consumers to bind the provider's APIExports,
+  # and to let the marketplace list the APIExports the provider offers.
   permissionClaims:
+  # kcp applies defaultSelector only to bindings a WorkspaceType creates. A
+  # provider that binds by hand accepts the claim with this selector itself.
+  - group: apis.kcp.io
+    resource: apiexports
+    verbs:
+    - get
+    - list
+    - watch
+    defaultSelector:
+      matchLabels:
+        marketplace.platform-mesh.io/offered: "true"
   - group: rbac.authorization.k8s.io
     resource: clusterroles
     verbs:

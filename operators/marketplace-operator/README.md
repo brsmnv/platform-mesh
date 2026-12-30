@@ -37,7 +37,7 @@ Three APIExports in `root:platform-mesh-system` connect the parties:
 |---|---|---|
 | `administration.marketplace.platform-mesh.io` | the org | to write `Policy` resources |
 | `tenancy.marketplace.platform-mesh.io` | every workspace a policy should cover | the controller reads the workspace's path and ID from its `LogicalCluster` |
-| `providers.marketplace.platform-mesh.io` | the provider | the controller may write ClusterRoles and ClusterRoleBindings there |
+| `providers.marketplace.platform-mesh.io` | the provider | the controller may write ClusterRoles and ClusterRoleBindings there, and the marketplace may read the APIExports labelled `marketplace.platform-mesh.io/offered: "true"` |
 
 What to expect:
 
