@@ -20,6 +20,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+const (
+	// OfferedLabel set to "true" on an APIExport opts it into the marketplace.
+	OfferedLabel = "marketplace.platform-mesh.io/offered"
+
+	// DisplayNameAnnotation on an APIExport is the display name of its item.
+	DisplayNameAnnotation = "marketplace.platform-mesh.io/display-name"
+
+	// DescriptionAnnotation on an APIExport is the description of its item.
+	DescriptionAnnotation = "marketplace.platform-mesh.io/description"
+)
+
 // ItemSpec describes the offer and the APIExports that belong to it.
 type ItemSpec struct {
 	// DisplayName is the name shown to users.
