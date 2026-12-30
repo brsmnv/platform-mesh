@@ -145,6 +145,43 @@ func TestPolicySeedsDecodeStrictly(t *testing.T) {
 	}
 }
 
+var itemSeeds = []struct {
+	name string
+	json string
+}{
+	{"fullSpec", `{
+		"apiVersion": "marketplace.platform-mesh.io/v1alpha1",
+		"kind": "Item",
+		"metadata": {"name": "2hx9q.postgres.db.example"},
+		"spec": {
+			"displayName": "PostgreSQL",
+			"description": "Managed PostgreSQL with backups.",
+			"exports": [{"cluster": "2hx9q", "name": "postgres.db.example", "apiBindingName": "postgres"}]
+		}
+	}`},
+	{"emptyObj", `{}`},
+}
+
+func FuzzItemRoundTrip(f *testing.F) {
+	for _, seed := range itemSeeds {
+		f.Add([]byte(seed.json))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		fuzzRoundTrip(t, data, &Item{}, &Item{})
+	})
+}
+
+func TestItemSeedsDecodeStrictly(t *testing.T) {
+	for _, seed := range itemSeeds {
+		t.Run(seed.name, func(t *testing.T) {
+			var item Item
+			if err := strictUnmarshal([]byte(seed.json), &item); err != nil {
+				t.Errorf("seed does not match Item: %v", err)
+			}
+		})
+	}
+}
+
 func fuzzRoundTrip[T any](t *testing.T, data []byte, obj *T, obj2 *T) {
 	t.Helper()
 

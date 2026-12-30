@@ -25,6 +25,8 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/workqueue"
 	ctrlruntimeclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -33,6 +35,34 @@ import (
 
 	kcpcorev1alpha1 "github.com/kcp-dev/sdk/apis/core/v1alpha1"
 )
+
+func TestSchemeFrom(t *testing.T) {
+	policyKind := pmmarketplacev1alpha1.SchemeGroupVersion.WithKind("Policy")
+
+	t.Run("scheme passed by the caller", func(t *testing.T) {
+		callersKind := schema.GroupVersionKind{Group: "caller.example", Version: "v1", Kind: "Thing"}
+		passed := runtime.NewScheme()
+		passed.AddKnownTypeWithName(callersKind, &metav1.PartialObjectMetadata{})
+
+		scheme, err := schemeFrom(passed)
+
+		require.NoError(t, err,
+			"the kinds of the controller must fit into the scheme the caller passed")
+		require.True(t, scheme.Recognizes(callersKind),
+			"the scheme must keep the kind %s the caller registered", callersKind)
+		require.True(t, scheme.Recognizes(policyKind),
+			"the scheme must know the kind %s of the controller", policyKind)
+	})
+
+	t.Run("no scheme passed", func(t *testing.T) {
+		scheme, err := schemeFrom(nil)
+
+		require.NoError(t, err,
+			"a scheme must be built when the caller passes none")
+		require.True(t, scheme.Recognizes(policyKind),
+			"the scheme must know the kind %s of the controller", policyKind)
+	})
+}
 
 func TestSameRequest(t *testing.T) {
 	t.Run("events of several kinds from several workspaces", func(t *testing.T) {

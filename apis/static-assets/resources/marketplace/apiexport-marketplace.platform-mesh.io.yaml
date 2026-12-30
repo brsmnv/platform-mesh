@@ -19,6 +19,11 @@ metadata:
 spec:
   resources:
   - group: marketplace.platform-mesh.io
+    name: items
+    schema: v261230-e73d762c.items.marketplace.platform-mesh.io
+    storage:
+      crd: {}
+  - group: marketplace.platform-mesh.io
     name: marketplaceentries
     schema: v261210-ccab3091.marketplaceentries.marketplace.platform-mesh.io
     storage:

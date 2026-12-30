@@ -45,6 +45,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&MarketplaceEntryList{},
 		&Policy{},
 		&PolicyList{},
+		&Item{},
+		&ItemList{},
 	)
 
 	metav1.AddToGroupVersion(scheme, SchemeGroupVersion)
